@@ -1,4 +1,6 @@
+using System;
 using System.Globalization;
+using System.Reflection;
 using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
@@ -6,6 +8,10 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
+
+[assembly: AssemblyVersion("1.3.4.0")]
+[assembly: AssemblyFileVersion("1.3.4.0")]
+[assembly: AssemblyInformationalVersion("1.3.4")]
 
 namespace PocketCalc
 {
@@ -17,6 +23,7 @@ namespace PocketCalc
         public static string Eval(string s, out double value)
         {
             value = 0;
+            if (string.IsNullOrEmpty(s)) return Invalid;
             double sum = 0, term = 1;
             char addOp = '+', mulOp = '*';
             int i = 0;
@@ -26,7 +33,7 @@ namespace PocketCalc
                 for (; i < s.Length && (s[i] == '+' || s[i] == '-'); i++) negative ^= s[i] == '-';
                 int start = i;
                 while (i < s.Length && (char.IsDigit(s[i]) || s[i] == '.')) i++;
-                if (i < s.Length && s[i] == 'E')  // a previous result can come back in scientific notation
+                if (i < s.Length && (s[i] == 'E' || s[i] == 'e'))  // a previous result can come back in scientific notation
                 {
                     i++;
                     if (i < s.Length && (s[i] == '+' || s[i] == '-')) i++;
@@ -84,15 +91,17 @@ namespace PocketCalc
         {
             StartNumber();
             int start = typed.LastIndexOfAny(new[] { '+', '-', '*', '/' }) + 1;
-            if (typed.IndexOf('.', start) >= 0 || typed.Length >= MaxLength) return;
-            typed += start == typed.Length ? "0." : ".";
+            if (typed.IndexOf('.', start) >= 0) return;
+            string add = start == typed.Length ? "0." : ".";
+            if (typed.Length + add.Length > MaxLength) return;
+            typed += add;
         }
 
         void Operator(char c)
         {
             Error = null;
             char end = typed.Length > 0 ? typed[typed.Length - 1] : '\0';
-            if (c == '-' && (end == '*' || end == '/')) { typed += c; return; }  // 5*-2
+            if (c == '-' && (end == '*' || end == '/')) { if (typed.Length < MaxLength) typed += c; return; }  // 5*-2
             typed = typed.TrimEnd('+', '-', '*', '/');
             if (Shown.Length == 0 && c != '-') return;
             if (typed.Length < MaxLength) typed += c;
@@ -118,7 +127,7 @@ namespace PocketCalc
         }
     }
 
-    [BepInPlugin("bug.dsp.pocketcalc", "PocketCalc", "1.3.3")]
+    [BepInPlugin("bug.dsp.pocketcalc", "PocketCalc", "1.3.4")]
     public class Plugin : BaseUnityPlugin
     {
         const int ShownChars = 30;
@@ -137,6 +146,9 @@ namespace PocketCalc
         static KeyCode waitRelease;  // keeps blocking until the closing key is up, or the game would see it as a fresh press
         static GameObject win;
         static Text topText, mainText;
+        static string lastTop, lastShown;
+        static bool lastHasError;
+        Harmony harmony;
 
         static bool Open => win != null && win.activeInHierarchy;
 
@@ -146,7 +158,24 @@ namespace PocketCalc
         void Awake()
         {
             hotkey = Config.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.C, KeyCode.LeftAlt), "Opens and closes the calculator.");
-            new Harmony("bug.dsp.pocketcalc").PatchAll(typeof(Patches));
+            harmony = new Harmony("bug.dsp.pocketcalc");
+            harmony.PatchAll(typeof(Patches));
+        }
+
+        void OnDestroy()
+        {
+            Blocking = false;
+            PassThrough = false;
+            OtherFieldFocused = false;
+            waitRelease = KeyCode.None;
+            if (harmony != null)
+            {
+                try { harmony.UnpatchSelf(); } catch (Exception) { }
+                harmony = null;
+            }
+            if (win != null) { Object.Destroy(win); win = null; }
+            topText = mainText = null;
+            lastTop = lastShown = null;
         }
 
         static void Close(KeyCode pressed)
@@ -158,7 +187,8 @@ namespace PocketCalc
         void Update()
         {
             // Paused means the Esc menu; the game UI is closed on the main menu and while loading.
-            if (!GameMain.isRunning || DSPGame.IsMenuDemo || GameMain.isPaused || !UIRoot.instance.uiGame.active)
+            var uiGame = UIRoot.instance != null ? UIRoot.instance.uiGame : null;
+            if (!GameMain.isRunning || DSPGame.IsMenuDemo || GameMain.isPaused || uiGame == null || !uiGame.active)
             {
                 if (win != null) win.SetActive(false);
                 Blocking = false;
@@ -166,29 +196,38 @@ namespace PocketCalc
                 return;
             }
             PassThrough = true;
-            if (waitRelease != KeyCode.None && !Input.GetKey(waitRelease)) waitRelease = KeyCode.None;
-            if (!OtherFieldFocused)
+            try
             {
-                if (hotkey.Value.IsDown())
+                if (waitRelease != KeyCode.None && !Input.GetKey(waitRelease)) waitRelease = KeyCode.None;
+                if (!OtherFieldFocused)
                 {
-                    if (Open) Close(hotkey.Value.MainKey);
-                    else
+                    if (hotkey.Value.IsDown())
                     {
-                        if (win == null) Build();
-                        win.SetActive(true);
-                        win.transform.SetAsLastSibling();
+                        if (Open) Close(hotkey.Value.MainKey);
+                        else
+                        {
+                            if (win == null) Build();
+                            if (win != null)
+                            {
+                                win.SetActive(true);
+                                win.transform.SetAsLastSibling();
+                            }
+                        }
+                    }
+                    else if (Open)
+                    {
+                        if (Input.GetKeyDown(KeyCode.Escape)) Close(KeyCode.Escape);
+                        else if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) calc.Enter();
+                        else if (Input.GetKeyDown(KeyCode.Delete)) calc.Clear();
+                        else foreach (char c in Input.inputString) calc.Press(c);  // layout-aware: Turkish Q has '*' and '+' on other keys than KeyCode says
                     }
                 }
-                else if (Open)
-                {
-                    if (Input.GetKeyDown(KeyCode.Escape)) Close(KeyCode.Escape);
-                    else if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) calc.Enter();
-                    else if (Input.GetKeyDown(KeyCode.Delete)) calc.Clear();
-                    else foreach (char c in Input.inputString) calc.Press(c);  // layout-aware: Turkish Q has '*' and '+' on other keys than KeyCode says
-                }
             }
-            PassThrough = false;
-            Blocking = Open || waitRelease != KeyCode.None;
+            finally
+            {
+                PassThrough = false;
+            }
+            Blocking = (!OtherFieldFocused && Open) || waitRelease != KeyCode.None;
             if (Open) ShowState();
         }
 
@@ -196,16 +235,25 @@ namespace PocketCalc
 
         static void ShowState()
         {
-            topText.text = Tail(calc.Top);
-            topText.color = calc.Error != null ? new Color32(255, 150, 130, 255) : Soft;
-            mainText.text = calc.Shown.Length == 0 ? "0" : Tail(calc.Shown);
+            string top = calc.Top;
+            string shown = calc.Shown;
+            bool hasError = calc.Error != null;
+            if (top == lastTop && shown == lastShown && hasError == lastHasError) return;
+            lastTop = top;
+            lastShown = shown;
+            lastHasError = hasError;
+            topText.text = Tail(top);
+            topText.color = hasError ? new Color32(255, 150, 130, 255) : Soft;
+            mainText.text = shown.Length == 0 ? "0" : Tail(shown);
             mainText.fontSize = mainText.text.Length <= 14 ? 28 : mainText.text.Length <= 20 ? 20 : 16;  // long results shrink instead of leaving the display
         }
 
         // Same frame and templates as PowerPlantCalc: the generator window with its contents and behaviour removed.
         static void Build()
         {
-            var src = UIRoot.instance.uiGame.generatorWindow.transform;
+            var genWin = UIRoot.instance?.uiGame?.generatorWindow;
+            if (genWin == null) return;
+            var src = genWin.transform;
             var buttonTpl = src.Find("ray-receiver/switch-button-1").gameObject;
             var labelTpl = src.Find("power-network-desc/desc-group/label-1").GetComponent<Text>();
             var valueTpl = src.Find("power-network-desc/desc-group/value-1").GetComponent<Text>();
@@ -233,11 +281,13 @@ namespace PocketCalc
             root.anchoredPosition = new Vector2(400f, 250f);
             root.sizeDelta = new Vector2(Width, Height);
 
-            Card(root, new Vector2(Left, -50f), new Vector2(Width - 2 * Left, 68f), Well);
-            topText = NewText(labelTpl, root, new Vector2(Left + 10f, -54f), new Vector2(Width - 2 * Left - 20f, 18f));
+            var display = Card(root, new Vector2(Left, -50f), new Vector2(Width - 2 * Left, 68f), Well);
+            display.gameObject.AddComponent<RectMask2D>();
+            topText = NewText(labelTpl, display.transform, new Vector2(10f, -4f), new Vector2(Width - 2 * Left - 20f, 18f));
             topText.fontSize = 13;
-            mainText = NewText(valueTpl, root, new Vector2(Left + 10f, -74f), new Vector2(Width - 2 * Left - 20f, 38f));
+            mainText = NewText(valueTpl, display.transform, new Vector2(10f, -24f), new Vector2(Width - 2 * Left - 20f, 38f));
             mainText.color = Ink;
+            lastTop = lastShown = null;
 
             // The classic layout: operators down the right, equals at the bottom corner.
             float wide = 2 * Key + (KeyStep - Key);
@@ -366,7 +416,8 @@ namespace PocketCalc
             if (!Plugin.Blocking) return;
             VFInput.inputing = true;
             // Enter also fires Unity's "Submit" on the selected UI object, which would re-click the last pressed button.
-            if (!Plugin.OtherFieldFocused && EventSystem.current.currentSelectedGameObject != null) EventSystem.current.SetSelectedGameObject(null);
+            var es = EventSystem.current;
+            if (!Plugin.OtherFieldFocused && es != null && es.currentSelectedGameObject != null) es.SetSelectedGameObject(null);
         }
 
         // inputing is not enough: UIBeltBuildTip, UIGridSplit, UIDispenserWindow and many mods read keys without it.
@@ -376,7 +427,7 @@ namespace PocketCalc
         [HarmonyPatch(typeof(Input), nameof(Input.GetKeyUp), typeof(KeyCode))]
         static bool FilterKey(KeyCode key, ref bool __result)
         {
-            if (!Plugin.Blocking || Plugin.PassThrough || !Plugin.IsBlocked(key)) return true;
+            if (!Plugin.Blocking || Plugin.PassThrough || Plugin.OtherFieldFocused || !Plugin.IsBlocked(key)) return true;
             __result = false;
             return false;
         }
