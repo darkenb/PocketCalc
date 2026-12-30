@@ -1,6 +1,6 @@
 # PocketCalc
 
-Small in-game calculator in the game's own window style. In a game, `Alt+C` opens it; `Alt+C`, `Esc` or the window's X closes it. It is closed on the main menu and in the Esc menu. Use the keyboard or click the buttons. The hotkey is in `BepInEx/config/bug.dsp.pocketcalc.cfg`.
+Small in-game calculator in the game's own window style. In a game, `Alt+C` opens it; `Alt+C`, `Esc` or the window's X closes it. It is closed on the main menu and in the Esc menu. Use the keyboard or click the buttons. The EN / 中文 / TR buttons under the title set the language (English by default). The hotkey and the language are in `BepInEx/config/bug.dsp.pocketcalc.cfg`.
 
 | Key | Action |
 |---|---|

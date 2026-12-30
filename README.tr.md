@@ -1,6 +1,6 @@
 # PocketCalc
 
-Oyun içi küçük hesap makinesi. Yalnız oyundayken `Alt+C` ile açılır (ana menü ve Esc menüsünde kapalıdır), `Alt+C`, `Esc` veya pencerenin X düğmesiyle kapanır. Klavyeyle veya penceredeki düğmelerle fareyle kullanılır. Kısayol `BepInEx/config/bug.dsp.pocketcalc.cfg` dosyasındadır.
+Oyun içi küçük hesap makinesi. Yalnız oyundayken `Alt+C` ile açılır (ana menü ve Esc menüsünde kapalıdır), `Alt+C`, `Esc` veya pencerenin X düğmesiyle kapanır. Klavyeyle veya penceredeki düğmelerle fareyle kullanılır. Başlığın altındaki EN / 中文 / TR düğmeleri dili seçer (varsayılan İngilizce). Kısayol ve dil `BepInEx/config/bug.dsp.pocketcalc.cfg` dosyasındadır.
 
 | Tuş | İşlev |
 |---|---|

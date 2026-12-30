@@ -9,9 +9,9 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
-[assembly: AssemblyVersion("1.3.4.0")]
-[assembly: AssemblyFileVersion("1.3.4.0")]
-[assembly: AssemblyInformationalVersion("1.3.4")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyInformationalVersion("1.4.0")]
 
 namespace PocketCalc
 {
@@ -127,11 +127,11 @@ namespace PocketCalc
         }
     }
 
-    [BepInPlugin("bug.dsp.pocketcalc", "PocketCalc", "1.3.4")]
+    [BepInPlugin("bug.dsp.pocketcalc", "PocketCalc", "1.4.0")]
     public class Plugin : BaseUnityPlugin
     {
         const int ShownChars = 30;
-        const float Width = 304f, Height = 372f, Left = 20f, Key = 60f, KeyStep = 68f, RowHeight = 38f, RowStep = 46f, FirstRow = -130f;
+        const float Width = 304f, Height = 406f, Top = -84f /* above it: the title and the language buttons */, Left = 20f, Key = 60f, KeyStep = 68f, RowHeight = 38f, RowStep = 46f, FirstRow = Top - 80f;
         static readonly string[] DigitRows = { "789*", "456-", "123+" };
         // Tokens from the game's own window: panel teal, line cyan, selection orange. Glass order: rest, hover, pressed, text.
         static readonly Color Ink = new Color32(232, 246, 252, 255), Soft = new Color32(176, 208, 220, 255), Accent = new Color32(253, 150, 94, 255), AccentInk = new Color32(28, 14, 6, 255), Scrim = new Color32(4, 22, 30, 168), Well = new Color32(0, 10, 16, 120), Line = new Color32(167, 233, 255, 40);
@@ -142,6 +142,7 @@ namespace PocketCalc
         public static bool Blocking, PassThrough;  // PassThrough: this mod's own reads see the real keyboard
         public static bool OtherFieldFocused;
         static ConfigEntry<KeyboardShortcut> hotkey;
+        static ConfigEntry<Language> language;
         static readonly Calculator calc = new Calculator();
         static KeyCode waitRelease;  // keeps blocking until the closing key is up, or the game would see it as a fresh press
         static GameObject win;
@@ -158,6 +159,8 @@ namespace PocketCalc
         void Awake()
         {
             hotkey = Config.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.C, KeyCode.LeftAlt), "Opens and closes the calculator.");
+            language = Config.Bind("General", "Language", Language.English, "Language of the window; also chosen in the window.");
+            Lang.Current = language.Value;
             harmony = new Harmony("bug.dsp.pocketcalc");
             harmony.PatchAll(typeof(Patches));
         }
@@ -235,7 +238,7 @@ namespace PocketCalc
 
         static void ShowState()
         {
-            string top = calc.Top;
+            string top = calc.Error != null ? Lang.T(calc.Error) : calc.Top;
             string shown = calc.Shown;
             bool hasError = calc.Error != null;
             if (top == lastTop && shown == lastShown && hasError == lastHasError) return;
@@ -246,6 +249,19 @@ namespace PocketCalc
             topText.color = hasError ? new Color32(255, 150, 130, 255) : Soft;
             mainText.text = shown.Length == 0 ? "0" : Tail(shown);
             mainText.fontSize = mainText.text.Length <= 14 ? 28 : mainText.text.Length <= 20 ? 20 : 16;  // long results shrink instead of leaving the display
+        }
+
+        static void SetLanguage(Language l)
+        {
+            if (l == Lang.Current) return;
+            language.Value = Lang.Current = l;
+            var at = ((RectTransform)win.transform).anchoredPosition;
+            win.SetActive(false);
+            Object.Destroy(win);
+            Build();
+            ((RectTransform)win.transform).anchoredPosition = at;
+            win.SetActive(true);
+            win.transform.SetAsLastSibling();
         }
 
         // Same frame and templates as PowerPlantCalc: the generator window with its contents and behaviour removed.
@@ -275,13 +291,20 @@ namespace PocketCalc
             close.onClick = new Button.ButtonClickedEvent();
             close.onClick.AddListener(() => win.SetActive(false));
             var title = win.transform.Find("panel-bg/title-text").GetComponent<Text>();
-            title.text = "Calculator";
+            title.text = Lang.T("Calculator");
             title.rectTransform.sizeDelta = new Vector2(200f, title.rectTransform.sizeDelta.y);
             var root = (RectTransform)win.transform;
             root.anchoredPosition = new Vector2(400f, 250f);
             root.sizeDelta = new Vector2(Width, Height);
 
-            var display = Card(root, new Vector2(Left, -50f), new Vector2(Width - 2 * Left, 68f), Well);
+            var names = new[] { "EN", "中文", "TR" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                var l = (Language)i;
+                NewButton(buttonTpl, root, new Vector2(Width - Left - 146f + i * 50f, -50f), new Vector2(46f, 24f), names[i], 14, Glass, () => SetLanguage(l)).highlighted = l == Lang.Current;
+            }
+
+            var display = Card(root, new Vector2(Left, Top), new Vector2(Width - 2 * Left, 68f), Well);
             display.gameObject.AddComponent<RectMask2D>();
             topText = NewText(labelTpl, display.transform, new Vector2(10f, -4f), new Vector2(Width - 2 * Left - 20f, 18f));
             topText.fontSize = 13;
@@ -291,8 +314,8 @@ namespace PocketCalc
 
             // The classic layout: operators down the right, equals at the bottom corner.
             float wide = 2 * Key + (KeyStep - Key);
-            NewButton(buttonTpl, root, new Vector2(Left, FirstRow), new Vector2(wide, RowHeight), "Clear (Del)", 14, ClearKey, calc.Clear);
-            NewButton(buttonTpl, root, new Vector2(Left + 2 * KeyStep, FirstRow), new Vector2(Key, RowHeight), "Back", 14, Glass, () => calc.Press('\b'));
+            NewButton(buttonTpl, root, new Vector2(Left, FirstRow), new Vector2(wide, RowHeight), Lang.T("Clear (Del)"), 14, ClearKey, calc.Clear);
+            NewButton(buttonTpl, root, new Vector2(Left + 2 * KeyStep, FirstRow), new Vector2(Key, RowHeight), Lang.T("Back"), 14, Glass, () => calc.Press('\b'));
             NewButton(buttonTpl, root, new Vector2(Left + 3 * KeyStep, FirstRow), new Vector2(Key, RowHeight), "/", 20, Operator, () => calc.Press('/'));
             for (int y = 0; y < DigitRows.Length; y++)
                 for (int x = 0; x < 4; x++)
@@ -319,7 +342,7 @@ namespace PocketCalc
             return t;
         }
 
-        static void NewButton(GameObject tpl, Transform parent, Vector2 pos, Vector2 size, string label, int fontSize, Color[] palette, UnityEngine.Events.UnityAction onClick)
+        static UIButton NewButton(GameObject tpl, Transform parent, Vector2 pos, Vector2 size, string label, int fontSize, Color[] palette, UnityEngine.Events.UnityAction onClick)
         {
             var go = Object.Instantiate(tpl, parent, false);
             StripLocalizers(go);
@@ -333,6 +356,7 @@ namespace PocketCalc
             ub.tips.tipTitle = "";
             ub.tips.tipText = "";
             Style(go, palette, fontSize);
+            return ub;
         }
 
         static void Style(GameObject go, Color[] palette, int fontSize)
